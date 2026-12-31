@@ -47,6 +47,7 @@ struct NotchRootView: View {
             }
         }
         .contentShape(shape)
+        .offset(x: vm.centerOffset)
         .animation(vm.isExpanded ? NotchViewModel.openAnimation : NotchViewModel.closeAnimation, value: vm.isExpanded)
         .animation(Animation.spring(response: 0.32, dampingFraction: 0.78).scaled, value: vm.showLiveActivity)
     }

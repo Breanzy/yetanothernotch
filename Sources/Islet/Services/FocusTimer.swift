@@ -14,13 +14,8 @@ final class FocusTimer: ObservableObject {
     static let presets: [TimeInterval] = [5, 15, 25, 45, 60, 90].map { $0 * 60 }
 
     @Published private(set) var phase: Phase = .idle
-    /// Length of the current session (used for the progress ring).
-    @Published private(set) var sessionLength: TimeInterval
     @Published var defaultLength: TimeInterval {
-        didSet {
-            UserDefaults.standard.set(defaultLength, forKey: "timer.default")
-            if phase == .idle { sessionLength = defaultLength }
-        }
+        didSet { UserDefaults.standard.set(defaultLength, forKey: "timer.default") }
     }
 
     private var completion: Timer?
@@ -29,7 +24,6 @@ final class FocusTimer: ObservableObject {
     init() {
         let saved = UserDefaults.standard.double(forKey: "timer.default")
         defaultLength = saved > 0 ? saved : 60 * 60
-        sessionLength = saved > 0 ? saved : 60 * 60
     }
 
     var isActive: Bool {
@@ -53,12 +47,6 @@ final class FocusTimer: ObservableObject {
         }
     }
 
-    func progress(at date: Date = Date()) -> Double {
-        // Idle: an empty ring, even if the default length was just changed.
-        guard phase != .idle, sessionLength > 0 else { return 0 }
-        return min(1, max(0, 1 - remaining(at: date) / sessionLength))
-    }
-
     /// How often time-based views need to redraw: every second while counting down,
     /// otherwise practically never (state changes redraw them anyway).
     var tickInterval: TimeInterval { isRunning ? 1 : 3600 }
@@ -75,9 +63,7 @@ final class FocusTimer: ObservableObject {
     }
 
     func start(_ length: TimeInterval? = nil) {
-        let length = length ?? defaultLength
-        sessionLength = length
-        run(until: Date().addingTimeInterval(length))
+        run(until: Date().addingTimeInterval(length ?? defaultLength))
     }
 
     func pause() {
@@ -91,16 +77,14 @@ final class FocusTimer: ObservableObject {
         run(until: Date().addingTimeInterval(remaining))
     }
 
-    func add(minutes: Double) {
+    /// The dial: changes the time left of the current session, or the length of the next one.
+    func set(minutes: Double) {
+        let length = minutes * 60
         switch phase {
-        case .running(let end):
-            sessionLength += minutes * 60
-            run(until: end.addingTimeInterval(minutes * 60))
-        case .paused(let remaining):
-            sessionLength += minutes * 60
-            phase = .paused(remaining: remaining + minutes * 60)
-        default:
-            start(minutes * 60)
+        case .running: run(until: Date().addingTimeInterval(length))
+        case .paused: phase = .paused(remaining: length)
+        case .finished: reset(); defaultLength = length
+        case .idle: defaultLength = length
         }
     }
 
@@ -108,7 +92,6 @@ final class FocusTimer: ObservableObject {
         completion?.invalidate()
         clearFinished?.cancel()
         phase = .idle
-        sessionLength = defaultLength
     }
 
     private func run(until end: Date) {
@@ -155,10 +138,11 @@ final class FocusTimer: ObservableObject {
 
 // MARK: - Views
 
-/// Home widget: a progress ring with the time left. Tap the ring (or ▶︎) to start the default
-/// length (1 hour unless changed), tap again to pause. The clock menu has other lengths.
+/// Home widget: a dial with the time left, like a kitchen timer. Drag around it to set the time
+/// (one turn is an hour; keep turning for up to three), tap it or ▶︎ to start and pause.
 struct TimerTile: View {
     @EnvironmentObject var timer: FocusTimer
+    @EnvironmentObject var themes: ThemeStore
     @ViewState private var hovering = false
 
     var body: some View {
@@ -168,26 +152,19 @@ struct TimerTile: View {
 
             VStack(spacing: 6) {
                 TimelineView(.periodic(from: .now, by: timer.tickInterval)) { ctx in
-                    ZStack {
-                        Circle().stroke(Color.white.opacity(0.12), lineWidth: 4)
-                        Circle()
-                            .trim(from: 0, to: timer.phase == .finished ? 1 : timer.progress(at: ctx.date))
-                            .stroke(ringColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .animation(.linear(duration: 1), value: timer.progress(at: ctx.date))
+                    TimerDial(minutes: timer.remaining(at: ctx.date) / 60, color: ringColor) {
                         VStack(spacing: 1) {
                             Text(timeText(at: ctx.date))
-                                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                                .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(timer.isRunning ? themes.accent : .white)
                             Text(statusText)
                                 .font(.system(size: 9, weight: .medium))
                                 .foregroundStyle(.white.opacity(0.5))
                         }
                     }
-                    .frame(width: 62, height: 62)
                 }
-                .contentShape(Circle())
                 .onTapGesture { withAnimation(Animation.snappy.scaled) { timer.toggle() } }
-                .help(primaryHelp)
+                .help("Drag around the dial to set the time. Click to \(primaryHelp.lowercased())")
 
                 HStack(spacing: 6) {
                     roundButton(timer.isRunning ? "pause.fill" : "play.fill", help: primaryHelp) {
@@ -197,25 +174,6 @@ struct TimerTile: View {
                         roundButton("arrow.counterclockwise", help: "Reset") {
                             withAnimation(Animation.snappy.scaled) { timer.reset() }
                         }
-                    }
-                    MenuIconButton(symbol: "clock", help: "Timer lengths") { [timer] in
-                        let menu = NSMenu()
-                        menu.addItem(.sectionHeader(title: "Start"))
-                        for length in FocusTimer.presets {
-                            menu.addItem(ClosureMenuItem(FocusTimer.label(for: length)) { timer.start(length) })
-                        }
-                        if timer.isActive {
-                            menu.addItem(.separator())
-                            menu.addItem(ClosureMenuItem("Add 5 min") { timer.add(minutes: 5) })
-                        }
-                        menu.addItem(.separator())
-                        menu.addItem(.sectionHeader(title: "Default length"))
-                        for length in FocusTimer.presets {
-                            let item = ClosureMenuItem(FocusTimer.label(for: length)) { timer.defaultLength = length }
-                            item.state = timer.defaultLength == length ? .on : .off
-                            menu.addItem(item)
-                        }
-                        return menu
                     }
                 }
             }
@@ -238,7 +196,7 @@ struct TimerTile: View {
         switch timer.phase {
         case .finished: .green
         case .paused: .white.opacity(0.5)
-        default: .orange
+        default: themes.accent
         }
     }
 
@@ -268,27 +226,79 @@ struct TimerTile: View {
     }
 }
 
-/// Small progress ring used in the closed notch.
-struct TimerRing: View {
+/// The draggable ring. Hours already full show as a complete ring under the current lap.
+struct TimerDial<Label: View>: View {
     @EnvironmentObject var timer: FocusTimer
+    @EnvironmentObject var vm: NotchViewModel
+    let minutes: Double
+    let color: Color
+    @ViewBuilder let label: Label
+
+    static var size: CGFloat { 76 }
+    private static var lineWidth: CGFloat { 6 }
+    /// Unrounded minutes and last pointer position while dragging.
+    @ViewState private var turned: Double?
+    @ViewState private var lastPosition: Double?
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: timer.tickInterval)) { ctx in
-            ZStack {
-                Circle().stroke(Color.white.opacity(0.15), lineWidth: 2.5)
-                Circle()
-                    .trim(from: 0, to: timer.phase == .finished ? 1 : timer.progress(at: ctx.date))
-                    .stroke(timer.phase == .finished ? Color.green : .orange,
-                            style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-            }
+        let turns = minutes / DialMath.minutesPerTurn
+        let full = turns >= 1
+        // A whole number of hours is a closed ring, not an empty one.
+        let lap = turns > 0 && turns.truncatingRemainder(dividingBy: 1) == 0 ? 1 : turns.truncatingRemainder(dividingBy: 1)
+        ZStack {
+            Circle().stroke(full ? color.opacity(0.35) : .white.opacity(0.12), lineWidth: Self.lineWidth)
+            Circle()
+                .trim(from: 0, to: lap)
+                .stroke(color, style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            Circle()
+                .fill(.white)
+                .frame(width: 10, height: 10)
+                .shadow(color: .black.opacity(0.4), radius: 1.5)
+                .offset(y: -(Self.size - Self.lineWidth) / 2)
+                .rotationEffect(.degrees(lap * 360))
+            label
         }
+        .padding(Self.lineWidth / 2)
+        .frame(width: Self.size, height: Self.size)
+        .contentShape(Circle())
+        .gesture(
+            DragGesture(minimumDistance: 2)
+                .onChanged { drag($0) }
+                .onEnded { _ in turned = nil; lastPosition = nil }
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Timer length")
+        .accessibilityValue(FocusTimer.label(for: (minutes.rounded(.up)) * 60))
+        .accessibilityAdjustableAction { direction in
+            let step = direction == .increment ? 5.0 : -5.0
+            timer.set(minutes: min(DialMath.maxMinutes, max(1, minutes.rounded(.up) + step)))
+        }
+    }
+
+    private func drag(_ value: DragGesture.Value) {
+        vm.isTurningDial = true
+        let center = Self.size / 2
+        if turned == nil {
+            turned = timer.phase == .finished ? 1 : max(1, timer.remaining() / 60)
+            lastPosition = DialMath.position(x: value.startLocation.x, y: value.startLocation.y, center: center)
+        }
+        guard let now = DialMath.position(x: value.location.x, y: value.location.y, center: center) else { return }
+        defer { lastPosition = now }
+        guard let last = lastPosition, let before = turned else { return }
+        let after = DialMath.advance(before, from: last, to: now)
+        turned = after
+        guard after.rounded() != before.rounded() else { return }
+        timer.set(minutes: after.rounded())
+        // A click every five minutes, like the notches on a real dial.
+        if Int(after.rounded()) / 5 != Int(before.rounded()) / 5 { Haptics.tap() }
     }
 }
 
 /// Remaining time shown on the right side of the closed notch.
 struct TimerCompactLabel: View {
     @EnvironmentObject var timer: FocusTimer
+    @EnvironmentObject var themes: ThemeStore
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: timer.tickInterval)) { ctx in
@@ -300,7 +310,7 @@ struct TimerCompactLabel: View {
                         .symbolEffect(.pulse)
                 } else {
                     Text(FocusTimer.format(timer.remaining(at: ctx.date)))
-                        .foregroundStyle(timer.isRunning ? Color.orange : .white.opacity(0.5))
+                        .foregroundStyle(timer.isRunning ? themes.accent : .white.opacity(0.5))
                 }
             }
             .font(.system(size: 12, weight: .semibold).monospacedDigit())

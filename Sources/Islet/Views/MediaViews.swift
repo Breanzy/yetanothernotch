@@ -148,7 +148,7 @@ struct PillButton: View {
 }
 
 /// Shown inside the closed notch while music plays and/or a focus timer runs:
-/// artwork (or timer ring) on the left, equalizer (or time left) on the right.
+/// artwork on the left, equalizer (or time left) on the right.
 struct CollapsedLiveActivity: View {
     @EnvironmentObject var vm: NotchViewModel
     @EnvironmentObject var media: MediaController
@@ -162,11 +162,9 @@ struct CollapsedLiveActivity: View {
             Group {
                 if playing {
                     ArtworkView(image: media.artwork, size: h - 10, corner: 6)
-                } else if timerShown {
-                    TimerRing().frame(width: h * 0.5, height: h * 0.5)
                 }
             }
-            .frame(width: vm.liveInset, alignment: .center)
+            .frame(width: vm.liveLeft, alignment: .center)
             Spacer(minLength: vm.notchSize.width)
             Group {
                 if timerShown {
@@ -176,7 +174,7 @@ struct CollapsedLiveActivity: View {
                         .frame(width: 18, height: h * 0.42)
                 }
             }
-            .frame(width: vm.liveInset, alignment: .center)
+            .frame(width: vm.liveRight, alignment: .center)
         }
         .frame(height: h)
     }

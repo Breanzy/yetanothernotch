@@ -244,6 +244,9 @@ final class ClipboardStore: ObservableObject {
     }
 
     /// ↑/↓ move, ↩ copies, ⌘1–⌘9 copy that row, ⌘⌫ deletes, Esc clears the search.
+    /// Esc with an empty search; returns whether it was used (closes a shortcut-opened island).
+    var onEscape: (() -> Bool)?
+
     func startKeyHandling() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -278,7 +281,7 @@ final class ClipboardStore: ObservableObject {
             }
             return true
         case 53:                                               // esc
-            guard !query.isEmpty else { return false }
+            guard !query.isEmpty else { return onEscape?() ?? false }
             query = ""
             return true
         default:

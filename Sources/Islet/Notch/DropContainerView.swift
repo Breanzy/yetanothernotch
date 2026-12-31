@@ -36,7 +36,7 @@ final class DropContainerView: NSView {
 
     private func notchRect() -> CGRect {
         let size = viewModel.currentSize
-        return CGRect(x: (bounds.width - size.width) / 2, y: 0, width: size.width, height: size.height)
+        return CGRect(x: (bounds.width - size.width) / 2 + viewModel.centerOffset, y: 0, width: size.width, height: size.height)
             .insetBy(dx: -24, dy: -16)
     }
 

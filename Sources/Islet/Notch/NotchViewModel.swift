@@ -44,14 +44,18 @@ final class NotchViewModel: ObservableObject {
     @Published var notchSize = CGSize(width: 200, height: 32)
     @Published var hasPhysicalNotch = true
     @Published var showLiveActivity = false
-    /// Width of each side of the closed-notch live activity (wider when a timer is shown).
-    @Published var liveInset: CGFloat = 40
+    /// Width of the closed-notch live activity on each side of the notch. The left is only for
+    /// album art; with just a timer the notch grows to the right alone.
+    @Published var liveLeft: CGFloat = 0
+    @Published var liveRight: CGFloat = 40
     @Published var isDropTargeted = false
     @Published var isAirDropTargeted = false
     /// AirDrop zone frame in the notch window's SwiftUI coordinate space (for routing drops).
     var airDropFrame: CGRect = .zero
     @Published var isFileDragActive = false
     var isDraggingOut = false
+    /// The timer dial is being turned: the pointer may leave the island without closing it.
+    var isTurningDial = false
 
     /// Largest the panel ever gets; the window canvas is sized for this.
     static let maxExpandedWidth: CGFloat = 780
@@ -123,7 +127,8 @@ final class NotchViewModel: ObservableObject {
             .sink { [weak self] playing, timing in
                 withAnimation(Animation.spring(response: 0.32, dampingFraction: 0.78).scaled) {
                     self?.showLiveActivity = playing || timing
-                    self?.liveInset = timing ? 64 : 40
+                    self?.liveRight = timing ? 64 : 40
+                    self?.liveLeft = playing ? (timing ? 64 : 40) : 0
                 }
             }
             .store(in: &cancellables)
@@ -133,7 +138,12 @@ final class NotchViewModel: ObservableObject {
     var bottomRadius: CGFloat { isExpanded ? 22 : (hasPhysicalNotch ? 10 : 12) }
 
     var collapsedBodyWidth: CGFloat {
-        notchSize.width + (showLiveActivity ? liveInset * 2 : 0)
+        notchSize.width + (showLiveActivity ? liveLeft + liveRight : 0)
+    }
+
+    /// How far the shape's centre sits right of the notch's, when only one side has content.
+    var centerOffset: CGFloat {
+        !isExpanded && showLiveActivity ? (liveRight - liveLeft) / 2 : 0
     }
 
     /// Full size of the notch shape (including ears) for the current state.

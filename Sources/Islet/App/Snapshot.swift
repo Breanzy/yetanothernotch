@@ -54,8 +54,10 @@ enum Snapshot {
             ClipPreview(item: items.first).frame(width: 360, height: 230)
         }.padding(14).background(Color.black)), "clipboard-rows")
         vm.isExpanded = false
-        vm.timer.start(); vm.liveInset = 64; vm.showLiveActivity = true; render("collapsed-timer")
+        vm.timer.start(25 * 60); vm.liveLeft = 0; vm.liveRight = 64; vm.showLiveActivity = true; render("collapsed-timer")
         vm.isExpanded = true; vm.tab = .home; render("home-timer-running")
+        vm.timer.set(minutes: 100); vm.themes.accentHex = AccentPreset.teal.rawValue; render("home-timer-100min-teal")
+        vm.themes.accentHex = AccentPreset.orange.rawValue
         vm.timer.reset()
         return true
     }

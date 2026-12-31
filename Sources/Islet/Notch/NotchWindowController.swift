@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// Owns the notch panel, keeps it positioned over the notch, and decides when
@@ -11,6 +12,11 @@ final class NotchWindowController {
     private var timer: Timer?
     private var monitors: [Any] = []
     private var openMenus = 0
+    private let hotkey = HotkeyListener()
+    private var cancellables = Set<AnyCancellable>()
+    /// Opened with the shortcut: stays open although the pointer is elsewhere, until it's
+    /// dismissed (shortcut, Esc, copying, a click outside) or the pointer comes in and takes over.
+    private var heldOpen = false
 
     static func makeHosting(_ viewModel: NotchViewModel) -> NSView {
         let root = NotchRootView()
@@ -79,7 +85,53 @@ final class NotchWindowController {
             }
         }
 
+        setUpHotkey()
         setTickRate(fast: false)
+    }
+
+    // MARK: - Clipboard shortcut
+
+    private func setUpHotkey() {
+        let settings = viewModel.settings
+        hotkey.onPress = { [weak self] in self?.toggleClipboard() }
+        Publishers.CombineLatest3(settings.$clipboardHotkey, settings.$showClipboardTab, settings.$isRecordingHotkey)
+            .sink { [weak self] key, clipboardOn, recording in
+                guard let self else { return }
+                let accepted = self.hotkey.listen(for: clipboardOn && !recording ? key : nil)
+                if !recording { settings.hotkeyRefused = !accepted }
+            }
+            .store(in: &cancellables)
+
+        viewModel.clipboard.onEscape = { [weak self] in
+            guard let self, self.heldOpen else { return false }
+            self.collapse()
+            return true
+        }
+        // Copying was the point of opening it: show "Copied" for a moment, then close.
+        viewModel.clipboard.$lastCopiedID
+            .compactMap { $0 }
+            .sink { [weak self] _ in
+                guard self?.heldOpen == true else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    if self?.heldOpen == true { self?.collapse() }
+                }
+            }
+            .store(in: &cancellables)
+        // Switching apps (⌘Tab) takes the keyboard away, so don't linger.
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { if self?.heldOpen == true { self?.collapse() } }
+            }
+            .store(in: &cancellables)
+    }
+
+    private func toggleClipboard() {
+        if viewModel.isExpanded && viewModel.tab == .clipboard { return collapse() }
+        viewModel.tab = .clipboard
+        heldOpen = true
+        exitedAt = nil
+        if !viewModel.isExpanded { expand(toShelf: false) }
+        setTickRate(fast: true)
     }
 
     /// The timer only needs to run fast while something is happening (island open, a hover or
@@ -141,7 +193,7 @@ final class NotchWindowController {
     /// The on-screen rect (in global coordinates) currently occupied by the notch shape.
     private func activeRect() -> NSRect {
         let s = viewModel.currentSize
-        return NSRect(x: screen.frame.midX - s.width / 2, y: screen.frame.maxY - s.height,
+        return NSRect(x: screen.frame.midX - s.width / 2 + viewModel.centerOffset, y: screen.frame.maxY - s.height,
                       width: s.width, height: s.height)
     }
 
@@ -166,7 +218,8 @@ final class NotchWindowController {
         } else {
             hot = activeRect().insetBy(dx: -8, dy: -4)
         }
-        let inside = hot.contains(mouse)
+        if !buttonDown { viewModel.isTurningDial = false }
+        let inside = hot.contains(mouse) || viewModel.isTurningDial
 
         // Only talk to the window server when something actually changes.
         if panel.ignoresMouseEvents == inside {
@@ -178,6 +231,7 @@ final class NotchWindowController {
 
         let now = Date()
         if inside {
+            heldOpen = false
             exitedAt = nil
             if !viewModel.isExpanded {
                 // Don't pop open when the user is just dragging a window/selection across the top.
@@ -190,6 +244,10 @@ final class NotchWindowController {
         } else {
             enteredAt = nil
             guard viewModel.isExpanded else { return }
+            if heldOpen {
+                if buttonDown { collapse() }
+                return
+            }
             // Keep open while a context menu is tracking or we're dragging a file out of the shelf.
             if openMenus > 0 || RunLoop.current.currentMode == .eventTracking || viewModel.isDraggingOut {
                 exitedAt = nil
@@ -248,6 +306,7 @@ final class NotchWindowController {
     }
 
     private func collapse() {
+        heldOpen = false
         exitedAt = nil
         NotificationCenter.default.post(name: .isletResetHover, object: nil)
         viewModel.mirror.stop() // never leave the camera running in a closed notch

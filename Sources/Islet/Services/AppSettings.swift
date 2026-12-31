@@ -87,6 +87,14 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(clipboardRetention.rawValue, forKey: "retention.clipboard") }
     }
 
+    /// Opens the clipboard from anywhere; `nil` until the user records one.
+    @Published var clipboardHotkey: Hotkey? {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(clipboardHotkey), forKey: "clipboard.hotkey") }
+    }
+    @Published var isRecordingHotkey = false
+    /// macOS turned the shortcut down because something else owns it.
+    @Published var hotkeyRefused = false
+
     @Published private(set) var loginStatus: SMAppService.Status = .notRegistered
     @Published private(set) var loginError: String?
 
@@ -113,6 +121,7 @@ final class AppSettings: ObservableObject {
         Motion.speed = speed
         shelfRetention = Retention(rawValue: d.integer(forKey: "retention.shelf")) ?? .threeDays
         clipboardRetention = Retention(rawValue: d.integer(forKey: "retention.clipboard")) ?? .oneWeek
+        clipboardHotkey = d.data(forKey: "clipboard.hotkey").flatMap { try? JSONDecoder().decode(Hotkey?.self, from: $0) }
         refreshLoginStatus()
     }
 
@@ -475,6 +484,7 @@ private struct ClipboardSettings: View {
                       options: Retention.allCases.map { ($0.shortTitle, $0) },
                       selection: $settings.clipboardRetention)
             if settings.showClipboardTab {
+                HotkeyRow()
                 HStack(spacing: 8) {
                     Image(systemName: "trash")
                         .font(.system(size: 10, weight: .semibold))

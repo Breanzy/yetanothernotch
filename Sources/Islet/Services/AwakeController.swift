@@ -201,18 +201,19 @@ final class AwakeController: ObservableObject {
 
 struct AwakeTile: View {
     @EnvironmentObject var awake: AwakeController
+    @EnvironmentObject var themes: ThemeStore
     @ViewState private var hovering = false
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(awake.isOn ? Color.orange.opacity(hovering ? 0.32 : 0.24)
+                .fill(awake.isOn ? themes.accent.opacity(hovering ? 0.32 : 0.24)
                                  : Color.white.opacity(hovering ? 0.12 : 0.07))
 
             VStack(spacing: 5) {
                 SymbolImage(awake.isOn ? "cup.and.heat.waves.fill" : "cup.and.saucer")
                     .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(awake.isOn ? Color.orange : .white.opacity(0.6))
+                    .foregroundStyle(awake.isOn ? themes.accent : .white.opacity(0.6))
                     .frame(height: 28)
                 Text(awake.isOn ? "Awake" : "Keep Awake")
                     .font(.system(size: 11, weight: .semibold))
@@ -247,18 +248,19 @@ struct AwakeTile: View {
     }
 }
 
-/// Switches "also with the lid closed". Solid orange only when closing the lid is really safe.
+/// Switches "also with the lid closed". Filled only when closing the lid is really safe.
 private struct LidButton: View {
     @EnvironmentObject var awake: AwakeController
+    @EnvironmentObject var themes: ThemeStore
     @ViewState private var hovering = false
 
     var body: some View {
         Button { awake.setLidClosedToo(!awake.lidClosedToo) } label: {
             Image(systemName: "laptopcomputer")
                 .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(awake.lidActive ? Color.black : (awake.lidClosedToo ? Color.orange : .white))
+                .foregroundStyle(awake.lidActive ? themes.onAccent : (awake.lidClosedToo ? themes.accent : .white))
                 .frame(width: 24, height: 24)
-                .background(Circle().fill(awake.lidActive ? Color.orange : Color.white.opacity(hovering ? 0.2 : 0.12)))
+                .background(Circle().fill(awake.lidActive ? themes.accent : Color.white.opacity(hovering ? 0.2 : 0.12)))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)

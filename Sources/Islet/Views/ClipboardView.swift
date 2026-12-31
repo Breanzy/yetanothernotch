@@ -130,6 +130,7 @@ struct ClipList: View {
 struct ClipRows: View {
     @EnvironmentObject var clipboard: ClipboardStore
     @EnvironmentObject var vm: NotchViewModel
+    @EnvironmentObject var themes: ThemeStore
     let items: [ClipItem]
     let selectedID: UUID?
     var copiedID: UUID? = nil
@@ -142,7 +143,7 @@ struct ClipRows: View {
         LazyVStack(spacing: Self.spacing) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 ClipRow(item: item, index: index, selected: item.id == selectedID,
-                        copied: item.id == copiedID, store: clipboard, vm: vm)
+                        copied: item.id == copiedID, accent: themes.accent, store: clipboard, vm: vm)
                     .equatable()
                     .id(item.id)
             }
@@ -165,12 +166,13 @@ struct ClipRow: View, Equatable {
     let index: Int
     let selected: Bool
     let copied: Bool
+    let accent: Color
     let store: ClipboardStore
     let vm: NotchViewModel
 
     nonisolated static func == (a: ClipRow, b: ClipRow) -> Bool {
         a.item.id == b.item.id && a.item.pinned == b.item.pinned && a.index == b.index
-            && a.selected == b.selected && a.copied == b.copied
+            && a.selected == b.selected && a.copied == b.copied && a.accent == b.accent
     }
 
     var body: some View {
@@ -185,7 +187,7 @@ struct ClipRow: View, Equatable {
             if item.pinned {
                 Image(systemName: "pin.fill")
                     .font(.system(size: 9))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(accent)
             }
             if copied {
                 Label("Copied", systemImage: "checkmark")

@@ -47,6 +47,41 @@ enum ThemeTint: String, CaseIterable, Identifiable {
     }
 }
 
+/// The highlight color for the timer, Keep Awake and pins, stored as "RRGGBB".
+enum AccentPreset: String, CaseIterable, Identifiable {
+    case orange = "FF9500", red = "F54545", pink = "FA5C9E", purple = "945CFA", blue = "4C8DFF"
+    case teal = "2EC4B6", green = "3DCC7A", yellow = "FFD60A", white = "FFFFFF"
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .orange: "Orange (default)"
+        case .red: "Red"
+        case .pink: "Pink"
+        case .purple: "Purple"
+        case .blue: "Blue"
+        case .teal: "Teal"
+        case .green: "Green"
+        case .yellow: "Yellow"
+        case .white: "White"
+        }
+    }
+}
+
+extension NSColor {
+    convenience init?(hex: String) {
+        guard hex.count == 6, let v = Int(hex, radix: 16) else { return nil }
+        self.init(srgbRed: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255,
+                  blue: CGFloat(v & 255) / 255, alpha: 1)
+    }
+
+    var hex: String? {
+        guard let c = usingColorSpace(.sRGB) else { return nil }
+        let parts = [c.redComponent, c.greenComponent, c.blueComponent].map { Int((min(1, max(0, $0)) * 255).rounded()) }
+        return String(format: "%02X%02X%02X", parts[0], parts[1], parts[2])
+    }
+}
+
 @MainActor
 final class ThemeStore: ObservableObject {
     @Published var theme: NotchTheme {
@@ -55,10 +90,45 @@ final class ThemeStore: ObservableObject {
     @Published var tint: ThemeTint {
         didSet { UserDefaults.standard.set(tint.rawValue, forKey: "themeTint") }
     }
+    @Published var accentHex: String {
+        didSet { UserDefaults.standard.set(accentHex, forKey: "accentColor") }
+    }
+    private var colorPanelObserver: Any?
+
+    private var accentNSColor: NSColor { NSColor(hex: accentHex) ?? NSColor(hex: AccentPreset.orange.rawValue)! }
+    var accent: Color { Color(nsColor: accentNSColor) }
+    /// Black or white, whichever reads better on top of the accent.
+    var onAccent: Color {
+        let c = accentNSColor
+        return 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent > 0.5 ? .black : .white
+    }
+    var accentIsCustom: Bool { AccentPreset(rawValue: accentHex) == nil }
+
+    /// The system color picker, for any color. It's its own window, so it stays when the island closes.
+    func pickCustomAccent() {
+        let panel = NSColorPanel.shared
+        panel.showsAlpha = false
+        panel.isContinuous = true
+        panel.hidesOnDeactivate = false
+        panel.color = accentNSColor
+        if colorPanelObserver == nil {
+            colorPanelObserver = NotificationCenter.default.addObserver(
+                forName: NSColorPanel.colorDidChangeNotification, object: panel, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let hex = NSColorPanel.shared.color.hex, hex != self.accentHex else { return }
+                    self.accentHex = hex
+                }
+            }
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+    }
 
     init() {
         theme = NotchTheme(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "") ?? .classic
         tint = ThemeTint(rawValue: UserDefaults.standard.string(forKey: "themeTint") ?? "") ?? .albumArt
+        accentHex = UserDefaults.standard.string(forKey: "accentColor") ?? AccentPreset.orange.rawValue
     }
 
     /// The tint color to use right now (album art color when playing, otherwise blue).
@@ -201,7 +271,7 @@ struct ThemesView: View {
 
     var body: some View {
         let tint = themes.resolvedTint(albumAccent: media.accent, hasArtwork: media.artwork != nil)
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
                 ForEach(NotchTheme.allCases) { theme in
                     ThemeCard(theme: theme, tint: tint, selected: themes.theme == theme) {
@@ -226,6 +296,24 @@ struct ThemesView: View {
                 }
             }
             .opacity(themes.theme.usesTint ? 1 : 0.6)
+            HStack(spacing: 8) {
+                Text("Accent")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.7))
+                ForEach(AccentPreset.allCases) { preset in
+                    AccentDot(fill: AnyShapeStyle(Color(nsColor: NSColor(hex: preset.rawValue)!)),
+                              selected: themes.accentHex == preset.rawValue, help: preset.title) {
+                        themes.accentHex = preset.rawValue
+                    }
+                }
+                AccentDot(fill: themes.accentIsCustom ? AnyShapeStyle(themes.accent)
+                            : AnyShapeStyle(AngularGradient(colors: [.red, .yellow, .green, .blue, .purple, .red], center: .center)),
+                          selected: themes.accentIsCustom, help: "Any color…") { themes.pickCustomAccent() }
+                Spacer()
+                Text("Timer, Keep Awake, pins")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.4))
+            }
         }
     }
 }
@@ -252,7 +340,7 @@ struct ThemeCard: View {
                         .fill(Color.white.opacity(0.85))
                         .frame(width: 24, height: 4)
                 }
-                .frame(height: 42)
+                .frame(height: 34)
                 .clipShape(shape)
                 .overlay(shape.strokeBorder(Color.white.opacity(selected ? 0.95 : (hovering ? 0.35 : 0.12)),
                                             lineWidth: selected ? 2 : 1))
@@ -265,6 +353,26 @@ struct ThemeCard: View {
         }
         .buttonStyle(.plain)
         .hoverState($hovering)
+    }
+}
+
+private struct AccentDot: View {
+    let fill: AnyShapeStyle
+    let selected: Bool
+    let help: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Circle().fill(fill)
+                .frame(width: 14, height: 14)
+                .padding(2)
+                .contentShape(Circle())
+                .overlay(Circle().strokeBorder(Color.white.opacity(selected ? 0.95 : 0), lineWidth: 1.5))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
 
