@@ -70,6 +70,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
+        viewModel.awake.recoverFromCrash()
+
         // Startup allocates scratch memory that's freed right away; hand it back to the system.
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             malloc_zone_pressure_relief(nil, 0)
@@ -105,6 +107,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runAutoClear(shelf shelfRetention: Retention? = nil, clipboard clipboardRetention: Retention? = nil) {
         shelf.purge(olderThanDays: (shelfRetention ?? settings.shelfRetention).days)
         viewModel.clipboard.purge(olderThanDays: (clipboardRetention ?? settings.clipboardRetention).days)
+    }
+
+    /// Lid sleep is a system-wide setting: never leave it off after quitting.
+    func applicationWillTerminate(_ notification: Notification) {
+        viewModel.awake.shutDown()
     }
 
     /// Opening Islet again (Finder, Spotlight, Launchpad) while it's running brings
@@ -227,6 +234,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         awakeItem.state = viewModel.awake.isOn ? .on : .off
         if viewModel.awake.isOn { awakeItem.title = "Keep Mac Awake (\(viewModel.awake.remainingText()))" }
         menu.addItem(awakeItem)
+        let lidItem = NSMenuItem(title: "Stay Awake With Lid Closed", action: #selector(toggleLidClosed), keyEquivalent: "")
+        lidItem.target = self
+        lidItem.state = viewModel.awake.lidClosedToo ? .on : .off
+        menu.addItem(lidItem)
         menu.addItem(.separator())
 
         settings.refreshLoginStatus()
@@ -289,6 +300,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggleAwake() {
         viewModel.awake.toggle()
+    }
+
+    @objc private func toggleLidClosed() {
+        viewModel.awake.setLidClosedToo(!viewModel.awake.lidClosedToo)
     }
 
     @objc private func hideMenuBarIcon() {

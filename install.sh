@@ -37,6 +37,12 @@ quit_islet() {
 
 if [[ "${1:-}" == "--uninstall" ]]; then
   quit_islet
+  rule=/etc/sudoers.d/islet-lid-awake
+  if [[ -e "$rule" ]]; then
+    step "Removing the lid-closed permission (needs your password)"
+    sudo /usr/bin/pmset -a disablesleep 0 || true
+    sudo rm -f "$rule" || echo "Couldn't remove $rule; delete it yourself with sudo."
+  fi
   if [[ -n "$existing" ]]; then
     # To the Trash rather than deleted, in case you change your mind.
     trash="$HOME/.Trash/Islet $(date +%Y-%m-%d\ %H.%M.%S).app"
