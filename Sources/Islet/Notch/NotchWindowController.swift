@@ -94,10 +94,11 @@ final class NotchWindowController {
     private func setUpHotkey() {
         let settings = viewModel.settings
         hotkey.onPress = { [weak self] in self?.toggleClipboard() }
-        Publishers.CombineLatest3(settings.$clipboardHotkey, settings.$showClipboardTab, settings.$isRecordingHotkey)
-            .sink { [weak self] key, clipboardOn, recording in
+        Publishers.CombineLatest4(settings.$clipboardHotkey, settings.$clipboardHotkeyOn,
+                                  settings.$showClipboardTab, settings.$isRecordingHotkey)
+            .sink { [weak self] key, on, clipboardOn, recording in
                 guard let self else { return }
-                let accepted = self.hotkey.listen(for: clipboardOn && !recording ? key : nil)
+                let accepted = self.hotkey.listen(for: on && clipboardOn && !recording ? key : nil)
                 if !recording { settings.hotkeyRefused = !accepted }
             }
             .store(in: &cancellables)

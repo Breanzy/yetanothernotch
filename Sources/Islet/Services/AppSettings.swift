@@ -87,8 +87,9 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(clipboardRetention.rawValue, forKey: "retention.clipboard") }
     }
 
-    /// Opens the clipboard from anywhere; `nil` until the user records one.
-    @Published var clipboardHotkey: Hotkey? {
+    /// Opens the clipboard from anywhere. Off by default, since it takes the keys from other apps.
+    @Published var clipboardHotkeyOn: Bool { didSet { save(clipboardHotkeyOn, "clipboard.hotkeyOn") } }
+    @Published var clipboardHotkey: Hotkey {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(clipboardHotkey), forKey: "clipboard.hotkey") }
     }
     @Published var isRecordingHotkey = false
@@ -121,7 +122,9 @@ final class AppSettings: ObservableObject {
         Motion.speed = speed
         shelfRetention = Retention(rawValue: d.integer(forKey: "retention.shelf")) ?? .threeDays
         clipboardRetention = Retention(rawValue: d.integer(forKey: "retention.clipboard")) ?? .oneWeek
-        clipboardHotkey = d.data(forKey: "clipboard.hotkey").flatMap { try? JSONDecoder().decode(Hotkey?.self, from: $0) }
+        clipboardHotkeyOn = d.bool(forKey: "clipboard.hotkeyOn")
+        clipboardHotkey = d.data(forKey: "clipboard.hotkey")
+            .flatMap { try? JSONDecoder().decode(Hotkey.self, from: $0) } ?? .clipboardDefault
         refreshLoginStatus()
     }
 

@@ -1,46 +1,35 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// A shortcut the user recorded: a key combination or an extra mouse button.
+/// A key combination the user recorded.
 struct Hotkey: Codable, Equatable {
-    enum Trigger: Codable, Equatable { case key(UInt16), mouse(Int) }
-
-    var trigger: Trigger
+    var keyCode: UInt16
     /// `NSEvent.ModifierFlags` raw value, limited to ⌃⌥⇧⌘.
     var modifiers: UInt
-    /// How it's shown, e.g. "⇧⌘V" or "Mouse 4". Captured when recording.
+    /// How it's shown, e.g. "⇧⌘V". Captured when recording.
     var label: String
 
     static let modifierMask: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
+    static let clipboardDefault = Hotkey(
+        keyCode: UInt16(kVK_ANSI_V), modifiers: NSEvent.ModifierFlags([.control, .command]).rawValue, label: "⌃⌘V")
 
-    /// `nil` if the event can't be a shortcut: plain typing keys would stop working everywhere.
+    init(keyCode: UInt16, modifiers: UInt, label: String) {
+        self.keyCode = keyCode
+        self.modifiers = modifiers
+        self.label = label
+    }
+
+    /// `nil` if the keys can't be a shortcut: plain typing keys would stop working everywhere.
     init?(event: NSEvent) {
         let flags = event.modifierFlags.intersection(Self.modifierMask)
-        let name: String
-        switch event.type {
-        case .keyDown:
-            let isFunctionKey = Self.functionKeys[Int(event.keyCode)] != nil
-            guard isFunctionKey || !flags.isDisjoint(with: [.control, .option, .command]) else { return nil }
-            trigger = .key(event.keyCode)
-            name = Self.keyName(event)
-        case .otherMouseDown:
-            trigger = .mouse(event.buttonNumber)
-            name = event.buttonNumber == 2 ? "Middle click" : "Mouse \(event.buttonNumber + 1)"
-        default:
-            return nil
-        }
-        modifiers = flags.rawValue
+        let isFunctionKey = Self.functionKeys[Int(event.keyCode)] != nil
+        guard isFunctionKey || !flags.isDisjoint(with: [.control, .option, .command]) else { return nil }
         var prefix = ""
         if flags.contains(.control) { prefix += "⌃" }
         if flags.contains(.option) { prefix += "⌥" }
         if flags.contains(.shift) { prefix += "⇧" }
         if flags.contains(.command) { prefix += "⌘" }
-        label = prefix + (prefix.isEmpty || event.type == .keyDown ? "" : " ") + name
-    }
-
-    func matchesMouse(_ event: NSEvent) -> Bool {
-        trigger == .mouse(event.buttonNumber)
-            && event.modifierFlags.intersection(Self.modifierMask).rawValue == modifiers
+        self.init(keyCode: event.keyCode, modifiers: flags.rawValue, label: prefix + Self.keyName(event))
     }
 
     var carbonModifiers: UInt32 {
@@ -71,45 +60,24 @@ struct Hotkey: Codable, Equatable {
     }
 }
 
-/// Listens for one shortcut system-wide. Keys use Carbon hotkeys and mouse buttons use an event
-/// monitor; neither needs the Accessibility permission. A monitor can only watch, so a mouse
-/// button also keeps doing whatever it does in the app under the pointer.
+/// Listens for one shortcut system-wide with a Carbon hotkey, which doesn't need the
+/// Accessibility permission.
 @MainActor
 final class HotkeyListener {
     var onPress: (() -> Void)?
     private var keyRef: EventHotKeyRef?
     private var handler: EventHandlerRef?
-    private var monitors: [Any] = []
 
     /// False if macOS refused it (another app owns the combination).
     @discardableResult
     func listen(for hotkey: Hotkey?) -> Bool {
-        stop()
-        guard let hotkey else { return true }
-        switch hotkey.trigger {
-        case .key(let code):
-            installHandler()
-            let id = EventHotKeyID(signature: 0x49534C54, id: 1) // "ISLT"
-            return RegisterEventHotKey(UInt32(code), hotkey.carbonModifiers, id,
-                                       GetApplicationEventTarget(), 0, &keyRef) == noErr
-        case .mouse:
-            if let m = NSEvent.addGlobalMonitorForEvents(matching: .otherMouseDown, handler: { [weak self] event in
-                MainActor.assumeIsolated { if hotkey.matchesMouse(event) { self?.onPress?() } }
-            }) { monitors.append(m) }
-            if let m = NSEvent.addLocalMonitorForEvents(matching: .otherMouseDown, handler: { [weak self] event in
-                let hit = hotkey.matchesMouse(event)
-                MainActor.assumeIsolated { if hit { self?.onPress?() } }
-                return hit ? nil : event
-            }) { monitors.append(m) }
-            return true
-        }
-    }
-
-    private func stop() {
         if let keyRef { UnregisterEventHotKey(keyRef) }
         keyRef = nil
-        monitors.forEach(NSEvent.removeMonitor)
-        monitors = []
+        guard let hotkey else { return true }
+        installHandler()
+        let id = EventHotKeyID(signature: 0x49534C54, id: 1) // "ISLT"
+        return RegisterEventHotKey(UInt32(hotkey.keyCode), hotkey.carbonModifiers, id,
+                                   GetApplicationEventTarget(), 0, &keyRef) == noErr
     }
 
     private func installHandler() {
